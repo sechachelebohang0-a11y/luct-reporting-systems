@@ -130,25 +130,7 @@ function HomePage() {
                 </a>
               </div>
             </div>
-            <div className="col-lg-6 text-center">
-              <div className="hero-image mt-5 mt-lg-0">
-                <div className="position-relative">
-                  <div className="bg-white bg-opacity-10 rounded-circle p-5 d-inline-block">
-                    <i className="fas fa-chart-line fa-8x text-white opacity-75"></i>
-                  </div>
-                  <div className="position-absolute top-0 start-100 translate-middle">
-                    <div className="bg-warning rounded-circle p-3 shadow">
-                      <i className="fas fa-user-check fa-2x text-dark"></i>
-                    </div>
-                  </div>
-                  <div className="position-absolute bottom-0 end-0 translate-middle-y">
-                    <div className="bg-success rounded-circle p-3 shadow">
-                      <i className="fas fa-file-alt fa-2x text-white"></i>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            
           </div>
         </div>
       </section>

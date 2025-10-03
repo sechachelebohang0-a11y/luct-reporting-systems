@@ -375,7 +375,7 @@ function Dashboard() {
     <div className="container mt-4">
       {/* Welcome Header */}
       <div className="row mb-5">
-        <div className="col-12">
+        
           <div className="card bg-gradient-primary text-white shadow-lg">
             <div className="card-body p-5">
               <div className="row align-items-center">
@@ -389,22 +389,14 @@ function Dashboard() {
                 </div>
                 <div className="col-md-4 text-center">
                   <div className="position-relative">
-                    <div className="bg-white bg-opacity-20 rounded-circle p-4 d-inline-block">
-                      <i className="fas fa-user-tie fa-4x text-white"></i>
-                    </div>
-                    <div className="mt-3">
-                      <span className="badge bg-warning text-dark fs-6 p-2">
-                        {user.role.split('_').map(word => 
-                          word.charAt(0).toUpperCase() + word.slice(1)
-                        ).join(' ')}
-                      </span>
-                    </div>
+                    
+                    
                   </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        
       </div>
 
       {/* Statistics Cards */}
@@ -420,23 +412,13 @@ function Dashboard() {
             <div className={`card border-${stat.color} shadow-sm h-100 hover-lift`}>
               <div className="card-body">
                 <div className="d-flex justify-content-between align-items-start mb-3">
-                  <div className={`bg-${stat.color} bg-opacity-10 rounded p-3`}>
-                    <i className={`${stat.icon} fa-2x text-${stat.color}`}></i>
-                  </div>
-                  <span className="badge bg-success bg-opacity-20 text-success fs-7">
-                    {stat.trend}
-                  </span>
+                  
                 </div>
                 <h2 className="fw-bold text-dark mb-1">{stat.value}</h2>
                 <h6 className="text-muted mb-2">{stat.title}</h6>
                 <p className="text-muted small mb-0">{stat.description}</p>
               </div>
-              <div className={`card-footer bg-${stat.color} bg-opacity-10 border-0`}>
-                <small className="text-muted">
-                  <i className="fas fa-info-circle me-1"></i>
-                  Updated just now
-                </small>
-              </div>
+              
             </div>
           </div>
         ))}
@@ -454,10 +436,7 @@ function Dashboard() {
           <div key={index} className="col-xl-3 col-lg-6 col-md-6 mb-4">
             <div className="card shadow-sm h-100 hover-lift">
               <div className="card-body text-center p-4">
-                <div className={`bg-${action.color} bg-opacity-10 rounded-circle p-3 mb-3 d-inline-flex align-items-center justify-content-center`} 
-                     style={{width: '80px', height: '80px'}}>
-                  <i className={`${action.icon} fa-2x text-${action.color}`}></i>
-                </div>
+                
                 <h5 className="fw-bold mb-2">{action.title}</h5>
                 <p className="text-muted small mb-3">{action.description}</p>
                 {action.enabled ? (

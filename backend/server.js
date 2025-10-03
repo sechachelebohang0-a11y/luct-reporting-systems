@@ -1,4 +1,4 @@
-// server.js - COMPLETELY FIXED VERSION
+// server.js - COMPLETELY UPDATED VERSION
 const express = require('express');
 const cors = require('cors');
 const jwt = require('jsonwebtoken');
@@ -19,7 +19,11 @@ const db = mysql.createPool({
   user: 'luct_user',
   password: 'luct_password_2024',
   database: 'luct_reporting',
-  port: 3306
+  port: 3306,
+  connectionLimit: 10,
+  acquireTimeout: 60000,
+  timeout: 60000,
+  reconnect: true
 });
 
 const dbPromise = db.promise();
@@ -43,6 +47,31 @@ const generateToken = (userId, role) => {
   );
 };
 
+// Helper function to check table structure
+async function getTableStructure(tableName) {
+  try {
+    const [columns] = await dbPromise.query(`DESCRIBE ${tableName}`);
+    return columns.map(col => col.Field);
+  } catch (error) {
+    console.error(`Error getting structure for ${tableName}:`, error.message);
+    return [];
+  }
+}
+
+// Helper function to check if table exists
+async function tableExists(tableName) {
+  try {
+    const [result] = await dbPromise.query(
+      `SELECT COUNT(*) as count FROM information_schema.tables 
+       WHERE table_schema = 'luct_reporting' AND table_name = ?`,
+      [tableName]
+    );
+    return result[0].count > 0;
+  } catch (error) {
+    return false;
+  }
+}
+
 // ============ ROUTES ============
 
 // Health check
@@ -54,14 +83,39 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Debug endpoint to check courses table structure
-app.get('/api/debug/courses-structure', async (req, res) => {
+// Debug endpoint to check database structure
+app.get('/api/debug/tables', async (req, res) => {
   try {
-    const [columns] = await dbPromise.query('DESCRIBE courses');
-    console.log('📋 Courses table columns:', columns.map(col => ({ Field: col.Field, Type: col.Type })));
-    res.json({ success: true, columns });
+    const [tables] = await dbPromise.query('SHOW TABLES');
+    console.log('📋 Available tables:', tables);
+    
+    // Check all table structures
+    const classesColumns = await getTableStructure('classes');
+    const coursesColumns = await getTableStructure('courses');
+    const usersColumns = await getTableStructure('users');
+    const facultiesColumns = await getTableStructure('faculties');
+    const reportsColumns = await getTableStructure('reports');
+    const ratingsColumns = await getTableStructure('ratings');
+    
+    console.log('📋 Classes columns:', classesColumns);
+    console.log('📋 Courses columns:', coursesColumns);
+    console.log('📋 Users columns:', usersColumns);
+    console.log('📋 Faculties columns:', facultiesColumns);
+    console.log('📋 Reports columns:', reportsColumns);
+    console.log('📋 Ratings columns:', ratingsColumns);
+    
+    res.json({ 
+      success: true, 
+      tables,
+      classesColumns,
+      coursesColumns,
+      usersColumns,
+      facultiesColumns,
+      reportsColumns,
+      ratingsColumns
+    });
   } catch (error) {
-    console.error('Error checking table structure:', error);
+    console.error('Error checking database structure:', error);
     res.status(500).json({ success: false, message: error.message });
   }
 });
@@ -72,12 +126,16 @@ app.get('/api/test-db', async (req, res) => {
     const [users] = await dbPromise.query('SELECT COUNT(*) as count FROM users');
     const [reports] = await dbPromise.query('SELECT COUNT(*) as count FROM reports');
     const [ratings] = await dbPromise.query('SELECT COUNT(*) as count FROM ratings');
+    const [classes] = await dbPromise.query('SELECT COUNT(*) as count FROM classes');
+    const [courses] = await dbPromise.query('SELECT COUNT(*) as count FROM courses');
     
     res.json({
       success: true,
       users: users[0].count,
       reports: reports[0].count,
       ratings: ratings[0].count,
+      classes: classes[0].count,
+      courses: courses[0].count,
       message: 'Database is working!'
     });
   } catch (error) {
@@ -288,39 +346,131 @@ app.get('/api/faculties', async (req, res) => {
   }
 });
 
-// Get classes with lecturer names
+// Get classes - ROBUST VERSION WITH COMPLETE ERROR HANDLING
 app.get('/api/classes', async (req, res) => {
   try {
-    const [classes] = await dbPromise.query(`
-      SELECT c.*, f.faculty_name, cr.course_name, cr.course_code, u.name as lecturer_name
-      FROM classes c
-      LEFT JOIN faculties f ON c.faculty_id = f.id
-      LEFT JOIN courses cr ON c.course_id = cr.id
-      LEFT JOIN users u ON c.lecturer_id = u.id
-      ORDER BY c.class_name
-    `);
+    console.log('📋 Fetching classes...');
+    
+    // First, check if all required tables exist
+    const classesExist = await tableExists('classes');
+    const facultiesExist = await tableExists('faculties');
+    const coursesExist = await tableExists('courses');
+    const usersExist = await tableExists('users');
+    
+    if (!classesExist) {
+      return res.status(500).json({
+        success: false,
+        message: 'Classes table does not exist'
+      });
+    }
+
+    let query;
+    
+    if (facultiesExist && coursesExist && usersExist) {
+      // Try full query with all joins
+      try {
+        const [classes] = await dbPromise.query(`
+          SELECT 
+            c.*, 
+            f.faculty_name, 
+            cr.course_name, 
+            cr.course_code, 
+            u.name as lecturer_name
+          FROM classes c
+          LEFT JOIN faculties f ON c.faculty_id = f.id
+          LEFT JOIN courses cr ON c.course_id = cr.id
+          LEFT JOIN users u ON c.lecturer_id = u.id
+          ORDER BY c.class_name
+        `);
+        
+        console.log('✅ Full classes query successful');
+        return res.json({ success: true, classes });
+        
+      } catch (joinError) {
+        console.log('⚠️ Full join failed, trying simplified...', joinError.message);
+      }
+    }
+    
+    // Fallback: Try with just faculties join
+    if (facultiesExist) {
+      try {
+        const [classes] = await dbPromise.query(`
+          SELECT c.*, f.faculty_name
+          FROM classes c
+          LEFT JOIN faculties f ON c.faculty_id = f.id
+          ORDER BY c.class_name
+        `);
+        
+        console.log('✅ Simplified classes query successful');
+        return res.json({ success: true, classes });
+        
+      } catch (simpleError) {
+        console.log('⚠️ Simplified join failed, trying basic...', simpleError.message);
+      }
+    }
+    
+    // Final fallback: Basic query without any joins
+    const [classes] = await dbPromise.query('SELECT * FROM classes ORDER BY class_name');
+    console.log('✅ Basic classes query successful');
     res.json({ success: true, classes });
+    
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error('❌ All classes queries failed:', error);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Failed to load classes: ' + error.message
+    });
   }
 });
 
-// Get courses - SIMPLIFIED
+// Get courses - ROBUST VERSION
 app.get('/api/courses', async (req, res) => {
   try {
-    const [courses] = await dbPromise.query(`
-      SELECT c.*, f.faculty_name
-      FROM courses c
-      LEFT JOIN faculties f ON c.faculty_id = f.id
-      ORDER BY c.course_code
-    `);
+    console.log('📚 Fetching courses...');
+    
+    const coursesExist = await tableExists('courses');
+    const facultiesExist = await tableExists('faculties');
+    
+    if (!coursesExist) {
+      return res.status(500).json({
+        success: false,
+        message: 'Courses table does not exist'
+      });
+    }
+    
+    let query;
+    
+    if (facultiesExist) {
+      // Try with faculty join
+      try {
+        const [courses] = await dbPromise.query(`
+          SELECT c.*, f.faculty_name
+          FROM courses c
+          LEFT JOIN faculties f ON c.faculty_id = f.id
+          ORDER BY c.course_code
+        `);
+        console.log('✅ Courses with faculty join successful');
+        return res.json({ success: true, courses });
+      } catch (joinError) {
+        console.log('⚠️ Courses join failed, trying basic...', joinError.message);
+      }
+    }
+    
+    // Fallback: Basic courses query
+    const [courses] = await dbPromise.query('SELECT * FROM courses ORDER BY course_code');
+    console.log('✅ Basic courses query successful');
     res.json({ success: true, courses });
+    
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    console.error('❌ Courses query failed:', error);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Failed to load courses: ' + error.message
+    });
   }
 });
 
-// Create new class
+// Create new class - ROBUST VERSION
 app.post('/api/classes', async (req, res) => {
   try {
     const {
@@ -348,26 +498,68 @@ app.post('/api/classes', async (req, res) => {
       });
     }
 
-    // Insert new class
-    const [result] = await dbPromise.query(`
-      INSERT INTO classes (
+    // Get actual table structure
+    const classesColumns = await getTableStructure('classes');
+    const hasCourseId = classesColumns.includes('course_id');
+    const hasLecturerId = classesColumns.includes('lecturer_id');
+
+    let query, params;
+    
+    if (hasCourseId && hasLecturerId) {
+      query = `
+        INSERT INTO classes (
+          class_code, class_name, faculty_id, program_name, academic_year,
+          semester, total_registered_students, course_id, lecturer_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `;
+      params = [
         class_code, class_name, faculty_id, program_name, academic_year,
-        semester, total_registered_students, course_id, lecturer_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, [
-      class_code, class_name, faculty_id, program_name, academic_year,
-      semester, total_registered_students, course_id || null, lecturer_id || null
-    ]);
+        semester, total_registered_students, course_id || null, lecturer_id || null
+      ];
+    } else if (hasLecturerId && !hasCourseId) {
+      query = `
+        INSERT INTO classes (
+          class_code, class_name, faculty_id, program_name, academic_year,
+          semester, total_registered_students, lecturer_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `;
+      params = [
+        class_code, class_name, faculty_id, program_name, academic_year,
+        semester, total_registered_students, lecturer_id || null
+      ];
+    } else if (hasCourseId && !hasLecturerId) {
+      query = `
+        INSERT INTO classes (
+          class_code, class_name, faculty_id, program_name, academic_year,
+          semester, total_registered_students, course_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `;
+      params = [
+        class_code, class_name, faculty_id, program_name, academic_year,
+        semester, total_registered_students, course_id || null
+      ];
+    } else {
+      query = `
+        INSERT INTO classes (
+          class_code, class_name, faculty_id, program_name, academic_year,
+          semester, total_registered_students
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `;
+      params = [
+        class_code, class_name, faculty_id, program_name, academic_year,
+        semester, total_registered_students
+      ];
+    }
+
+    const [result] = await dbPromise.query(query, params);
 
     console.log('✅ Class created successfully, ID:', result.insertId);
 
-    // Get the created class with joined data
+    // Get the created class
     const [classes] = await dbPromise.query(`
-      SELECT c.*, f.faculty_name, cr.course_name, cr.course_code, u.name as lecturer_name
+      SELECT c.*, f.faculty_name
       FROM classes c
       LEFT JOIN faculties f ON c.faculty_id = f.id
-      LEFT JOIN courses cr ON c.course_id = cr.id
-      LEFT JOIN users u ON c.lecturer_id = u.id
       WHERE c.id = ?
     `, [result.insertId]);
 
@@ -386,13 +578,11 @@ app.post('/api/classes', async (req, res) => {
   }
 });
 
-// Create new course - SIMPLIFIED VERSION
+// Create new course - ROBUST VERSION
 app.post('/api/courses', async (req, res) => {
   try {
-    // First, let's check what columns actually exist
-    const [columns] = await dbPromise.query('DESCRIBE courses');
-    const existingColumns = columns.map(col => col.Field);
-    console.log('📋 Existing courses columns:', existingColumns);
+    const coursesColumns = await getTableStructure('courses');
+    console.log('📋 Existing courses columns:', coursesColumns);
 
     const {
       course_code,
@@ -423,32 +613,31 @@ app.post('/api/courses', async (req, res) => {
     let placeholders = ['?', '?', '?'];
 
     // Add optional fields if they exist in the table
-    if (existingColumns.includes('course_description')) {
+    if (coursesColumns.includes('course_description')) {
       queryColumns.push('course_description');
       queryValues.push(course_description || '');
       placeholders.push('?');
     }
 
-    if (existingColumns.includes('credits')) {
+    if (coursesColumns.includes('credits')) {
       queryColumns.push('credits');
       queryValues.push(credits || null);
       placeholders.push('?');
     }
 
-    if (existingColumns.includes('semester')) {
+    if (coursesColumns.includes('semester')) {
       queryColumns.push('semester');
       queryValues.push(semester || null);
       placeholders.push('?');
     }
 
-    if (existingColumns.includes('program_name')) {
+    if (coursesColumns.includes('program_name')) {
       queryColumns.push('program_name');
       queryValues.push(program_name || 'General Program');
       placeholders.push('?');
     }
 
     console.log('📝 Using columns:', queryColumns);
-    console.log('📝 Using values:', queryValues);
 
     // Insert new course with dynamic columns
     const query = `
@@ -460,7 +649,7 @@ app.post('/api/courses', async (req, res) => {
 
     console.log('✅ Course created successfully, ID:', result.insertId);
 
-    // Get the created course with joined data
+    // Get the created course
     const [courses] = await dbPromise.query(`
       SELECT c.*, f.faculty_name
       FROM courses c
@@ -543,10 +732,9 @@ app.get('/api/classes/:id', async (req, res) => {
     const classId = req.params.id;
     
     const [classes] = await dbPromise.query(`
-      SELECT c.*, f.faculty_name, cr.course_name, cr.course_code, u.name as lecturer_name
+      SELECT c.*, f.faculty_name, u.name as lecturer_name
       FROM classes c
       LEFT JOIN faculties f ON c.faculty_id = f.id
-      LEFT JOIN courses cr ON c.course_id = cr.id
       LEFT JOIN users u ON c.lecturer_id = u.id
       WHERE c.id = ?
     `, [classId]);
@@ -604,6 +792,11 @@ app.get('/api/courses/:id', async (req, res) => {
 // Get reports with ratings
 app.get('/api/reports', async (req, res) => {
   try {
+    const reportsExist = await tableExists('reports');
+    if (!reportsExist) {
+      return res.json({ success: true, reports: [] });
+    }
+
     const [reports] = await dbPromise.query(`
       SELECT r.*, f.faculty_name, c.class_name, cr.course_name, cr.course_code, u.name as lecturer_name
       FROM reports r
@@ -615,20 +808,23 @@ app.get('/api/reports', async (req, res) => {
       LIMIT 20
     `);
 
-    // Get ratings for each report
-    for (let report of reports) {
-      const [ratings] = await dbPromise.query(`
-        SELECT r.rating, r.comment, r.aspect, u.name as rated_by_name
-        FROM ratings r
-        JOIN users u ON r.rated_by = u.id
-        WHERE r.report_id = ?
-      `, [report.id]);
-      
-      report.ratings = ratings;
-      report.average_rating = ratings.length > 0 
-        ? (ratings.reduce((sum, r) => sum + r.rating, 0) / ratings.length).toFixed(1)
-        : 0;
-      report.total_ratings = ratings.length;
+    // Get ratings for each report if ratings table exists
+    const ratingsExist = await tableExists('ratings');
+    if (ratingsExist) {
+      for (let report of reports) {
+        const [ratings] = await dbPromise.query(`
+          SELECT r.rating, r.comment, r.aspect, u.name as rated_by_name
+          FROM ratings r
+          JOIN users u ON r.rated_by = u.id
+          WHERE r.report_id = ?
+        `, [report.id]);
+        
+        report.ratings = ratings;
+        report.average_rating = ratings.length > 0 
+          ? (ratings.reduce((sum, r) => sum + r.rating, 0) / ratings.length).toFixed(1)
+          : 0;
+        report.total_ratings = ratings.length;
+      }
     }
 
     res.json({
@@ -636,6 +832,7 @@ app.get('/api/reports', async (req, res) => {
       reports: reports
     });
   } catch (error) {
+    console.error('Error fetching reports:', error);
     res.status(500).json({
       success: false,
       message: error.message
@@ -806,18 +1003,21 @@ app.post('/api/reports/:id/rate', async (req, res) => {
 app.get('/', (req, res) => {
   res.json({
     message: 'Welcome to LUCT Reporting System API',
-    version: '1.0',
+    version: '2.0',
     features: [
       '🔓 Any password accepted for login',
       '🎓 Students must register first',
       '👨‍🏫 Lecturers/PRL/PL auto-created on login',
       '📊 Full reporting system',
       '⭐ Rating system',
-      '🏫 Class and Course management'
+      '🏫 Class and Course management',
+      '🛡️ Robust error handling',
+      '🔍 Dynamic column detection'
     ],
     endpoints: [
       'GET  /api/health',
       'GET  /api/test-db',
+      'GET  /api/debug/tables',
       'POST /api/auth/login',
       'POST /api/auth/register (students only)',
       'GET  /api/users?role=lecturer',
@@ -845,13 +1045,9 @@ app.listen(PORT, () => {
   console.log('   ✅ Students: Must register first');
   console.log('   ✅ Lecturers/PRL/PL: Auto-created with any email');
   console.log('   ✅ Any password accepted for all roles');
-  console.log('\n📋 Available endpoints:');
-  console.log(`   POST http://localhost:${PORT}/api/auth/login`);
-  console.log(`   POST http://localhost:${PORT}/api/auth/register (students only)`);
-  console.log(`   GET  http://localhost:${PORT}/api/classes`);
-  console.log(`   POST http://localhost:${PORT}/api/classes`);
-  console.log(`   GET  http://localhost:${PORT}/api/courses`);
-  console.log(`   POST http://localhost:${PORT}/api/courses`);
+  console.log('\n📋 Debug endpoints:');
+  console.log(`   GET  http://localhost:${PORT}/api/debug/tables`);
+  console.log(`   GET  http://localhost:${PORT}/api/test-db`);
 });
 
 // Handle errors
