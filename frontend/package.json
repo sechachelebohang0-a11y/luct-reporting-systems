@@ -19,6 +19,11 @@
     "@fortawesome/fontawesome-free": "^6.4.0",
     "xlsx": "^0.18.5"
   },
+
+  "engines": {
+    "node": "20.x"
+  },
+
   "browserslist": {
     "production": [
       ">0.2%",
@@ -32,3 +37,5 @@
     ]
   }
 }
+
+
